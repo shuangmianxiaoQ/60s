@@ -1,0 +1,46 @@
+name: Sync 60s upstream
+on:
+  schedule:
+    - cron: '0 19 * * 0' # Monday 03:00 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-60s
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'shuangmianxiaoQ/60s'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Merge upstream without overwriting local changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags https://github.com/vikiboss/60s.git HEAD
+          upstream=$(git rev-parse FETCH_HEAD)
+          if git merge-base --is-ancestor "$upstream" HEAD; then
+            echo "Already up to date"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git merge --no-ff --no-commit "$upstream"
+          if ! git diff --cached --quiet -- .github/workflows wrangler.toml wrangler.json wrangler.jsonc; then
+            echo "::error::Review workflow or deployment changes before merging"
+            exit 1
+          fi
+          file=src/modules/gold-price.module.ts
+          for marker in goldBackoff goldDailyStart Promise.allSettled gb18030 utf-8 AbortSignal.timeout; do
+            grep -Fq "$marker" "$file" || { echo "::error::Missing $marker"; exit 1; }
+          done
+          git commit -m "Merge vikiboss/60s at $upstream"
+          git push origin HEAD:main
